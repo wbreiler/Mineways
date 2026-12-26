@@ -149,6 +149,12 @@ static void checkDirectoryLinks(const char* tempDirectory)
 int main(int argc, char** argv)
 {
     assert(argc == 2);
+    for (int format : { FILE_TYPE_SCHEMATIC, FILE_TYPE_SPONGE_SCHEMATIC }) {
+        resetModel();
+        settings.fileType = format;
+        assert(initializeModelData() == MW_NO_ERROR);
+        assert(!gModel.vertexIndices && !gModel.faceList && !gModel.uvSwatches);
+    }
     checkHollow();
     checkDirectories();
     checkDirectoryLinks(argv[1]);
