@@ -855,6 +855,15 @@ class ImportTests(unittest.TestCase):
                                     (3, bytes((65, 70, 75, 45, 45, 45))),
                                     (4, bytes((60, 60, 60, 30, 30, 30)))):
             self.assertEqual(mod.decode_png(png(2, b'\0' + first + bytes((filter_type,)) + second))[2], expected)
+        # The same Up deltas must yield different pixels when the preceding row changes.
+        rows = {}
+        for value in (11, 97, 11):
+            first_row = bytes([value]) * 8
+            image = png(6, b'\0' + first_row + b'\2' + bytes(8))
+            self.assertEqual(mod.decode_png(image, row_cache=rows)[2], first_row * 2)
+        self.assertEqual(len(rows), 4)
+        with self.assertRaises(mod.ImportError):
+            mod.decode_png(png(6, b'\5' + bytes(17)), row_cache=rows)
         palette = mod.png_chunk(b'PLTE', bytes((1, 2, 3, 4, 5, 6))) + mod.png_chunk(b'tRNS', bytes((0, 128)))
         self.assertEqual(mod.decode_png(png(3, bytes((0, 0, 1, 0, 1, 0)), palette))[2],
                          bytes((1, 2, 3, 0, 4, 5, 6, 128, 4, 5, 6, 128, 1, 2, 3, 0)))

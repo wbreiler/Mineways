@@ -297,7 +297,7 @@ def encode_png(width, height, pixels):
             + png_chunk(b'IDAT', zlib.compress(raw, 9)) + png_chunk(b'IEND', b''))
 
 
-def decode_png(data, on_trailing=None):
+def decode_png(data, on_trailing=None, *, row_cache=None):
     """Bounded PNG decoder, including Adam7 and 16-bit samples, returning RGBA8."""
     if not data.startswith(b'\x89PNG\r\n\x1a\n'):
         raise ImportError('invalid PNG signature')
@@ -372,13 +372,23 @@ def decode_png(data, on_trailing=None):
     transparent_gray = struct.unpack('>H', transparency)[0] if color == 0 and len(transparency) == 2 else None
     output, cursor = bytearray(width * height * 4), 0
     for x0, y0, dx, dy, pass_width, pass_height, stride in passes:
-        previous = bytearray(stride)
+        # Only opt-in RGBA8 mosaics reuse rows. A filter depends on the decoded row above.
+        reuse = row_cache is not None and not interlace and color == 6 and depth == 8 and stride <= 4096
+        previous = bytes(stride)
         for y in range(pass_height):
             filter_type = raw[cursor]
-            row = bytearray(raw[cursor + 1:cursor + 1 + stride])
-            cursor += stride + 1
             if filter_type > 4:
                 raise ImportError('invalid PNG row filter')
+            if reuse:
+                key = (raw[cursor:cursor + stride + 1], previous)
+                cached = row_cache.get(key)
+                if cached is not None:
+                    previous = cached
+                    output[y * stride:(y + 1) * stride] = cached
+                    cursor += stride + 1
+                    continue
+            row = bytearray(raw[cursor + 1:cursor + 1 + stride])
+            cursor += stride + 1
             for i in range(stride):
                 a = row[i - pixel_bytes] if i >= pixel_bytes else 0
                 b = previous[i]
@@ -393,6 +403,12 @@ def decode_png(data, on_trailing=None):
                     p = a + b - c
                     distances = (abs(p - a), abs(p - b), abs(p - c))
                     row[i] = (row[i] + (a, b, c)[distances.index(min(distances))]) & 255
+            if reuse:
+                if len(row_cache) >= 2048:
+                    row_cache.clear()
+                previous = row_cache[key] = bytes(row)
+                output[y * stride:(y + 1) * stride] = row
+                continue
             previous = row
             rgba = bytearray()
             for x in range(pass_width):
