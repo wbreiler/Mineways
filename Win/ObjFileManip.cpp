@@ -2795,6 +2795,11 @@ static int initializeWorldData(IBox* worldBox, int xmin, int ymin, int zmin, int
 
 static int initializeModelData()
 {
+    // Schematics use the filtered blocks directly. Skip the vertex grid and face count pass.
+    const int fileType = gModel.options->pEFD->fileType;
+    if (fileType == FILE_TYPE_SCHEMATIC || fileType == FILE_TYPE_SPONGE_SCHEMATIC)
+        return MW_NO_ERROR;
+
     int i, x, y, z, boxIndex, faceDirection;
 
     // allocate vertex index array for box (we can ignore all the outer edge
