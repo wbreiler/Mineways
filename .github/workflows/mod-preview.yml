@@ -52,6 +52,11 @@ env:
   DISTRIBUTION: ${{ github.event_name == 'pull_request' && 'release' || inputs.distribution || 'preview' }}
   RELEASE_TAG: ${{ inputs.release_tag || '' }}
 
+# Only a newer revision of the same PR can supersede a run.
+concurrency:
+  group: mod-preview-${{ github.event.pull_request.number || github.run_id }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   package:
     strategy:
