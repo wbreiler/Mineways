@@ -75,8 +75,16 @@ APP_CONTENTS := $(APP_NAME)/Contents
 
 all: $(TARGET)
 
-test: test-version $(ALL_OBJS)
-	$(CXX) $(GUI_CXXFLAGS) tests/port_regressions.cpp $(filter-out MinewaysApp.o MinewaysFrame.o ImportSettings.o,$(ALL_OBJS)) $(LDFLAGS) $(LIBS) -o /tmp/mineways-port-regressions
+SANITIZER_FLAGS := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+# Clang tracks included files. Separate objects by build flags, even for same-second changes.
+TEST_SUFFIX := test-$(shell printf '%s\n' '$(CXX)' '$(CXXFLAGS)' '$(GUI_CXXFLAGS)' '$(SANITIZER_FLAGS)' | shasum -a 256 | cut -c1-16).o
+PORT_OBJ := port_regressions.$(TEST_SUFFIX)
+
+$(PORT_OBJ): tests/port_regressions.cpp $(VERSION_HEADER) Makefile
+	$(CXX) $(GUI_CXXFLAGS) -c $< -o $@
+
+test: test-version $(ALL_OBJS) $(PORT_OBJ)
+	$(CXX) $(GUI_CXXFLAGS) $(PORT_OBJ) $(filter-out MinewaysApp.o MinewaysFrame.o ImportSettings.o,$(ALL_OBJS)) $(LDFLAGS) $(LIBS) -o /tmp/mineways-port-regressions
 	/tmp/mineways-port-regressions
 
 test-version:
@@ -84,14 +92,27 @@ test-version:
 
 # Override this directory when running the checks in an isolated workspace.
 SECURITY_TEST_DIR ?= /tmp/mineways-security-tests
-SANITIZER_FLAGS := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 
-test-security: $(ALL_OBJS)
+SECURITY_NBT_OBJS := $(addsuffix .$(TEST_SUFFIX),security_nbt nbt ModSupport blockInfo biomes lodepng)
+SECURITY_EXPORT_OBJ := security_exports.$(TEST_SUFFIX)
+TEST_OBJS := $(PORT_OBJ) $(SECURITY_EXPORT_OBJ) $(SECURITY_NBT_OBJS)
+ALL_DEPS += $(TEST_OBJS:.o=.d)
+
+%.$(TEST_SUFFIX): tests/%.cpp $(VERSION_HEADER) Makefile
+	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) -c $< -o $@
+
+%.$(TEST_SUFFIX): $(SRC_DIR)/%.cpp $(VERSION_HEADER) Makefile
+	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) -c $< -o $@
+
+.PHONY: test-security-native
+test-security-native: $(ALL_OBJS) $(SECURITY_EXPORT_OBJ) $(SECURITY_NBT_OBJS)
 	mkdir -p "$(SECURITY_TEST_DIR)"
-	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) tests/security_exports.cpp $(filter-out ObjFileManip.o,$(CORE_OBJS)) MacCullingSchemes.o $(LDFLAGS) $(LIBS) -o "$(SECURITY_TEST_DIR)/exports"
+	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) $(SECURITY_EXPORT_OBJ) $(filter-out ObjFileManip.o,$(CORE_OBJS)) MacCullingSchemes.o $(LDFLAGS) $(LIBS) -o "$(SECURITY_TEST_DIR)/exports"
 	"$(SECURITY_TEST_DIR)/exports" "$(SECURITY_TEST_DIR)"
-	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) tests/security_nbt.cpp $(SRC_DIR)/nbt.cpp $(SRC_DIR)/ModSupport.cpp $(SRC_DIR)/blockInfo.cpp $(SRC_DIR)/biomes.cpp $(SRC_DIR)/lodepng.cpp -lz -o "$(SECURITY_TEST_DIR)/nbt"
+	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) $(SECURITY_NBT_OBJS) -lz -o "$(SECURITY_TEST_DIR)/nbt"
 	"$(SECURITY_TEST_DIR)/nbt" "$(SECURITY_TEST_DIR)"
+
+test-security: test-security-native
 	TMPDIR="$(SECURITY_TEST_DIR)" python3 tests/security_textures.py
 	TMPDIR="$(SECURITY_TEST_DIR)" python3 tests/security_png.py
 	TMPDIR="$(SECURITY_TEST_DIR)" python3 tests/security_annotation.py
