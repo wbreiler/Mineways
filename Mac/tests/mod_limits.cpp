@@ -117,6 +117,8 @@ static void checkWideCache()
 
 int main(int argc, char** argv)
 {
+    if (argc == 4 && std::string(argv[1]) == "--regular")
+        return regular_mod_exports_main(argc - 1, argv + 1);
     assert(argc == 3);
     const std::filesystem::path root(argv[2]);
     assert(std::filesystem::create_directory(root));
