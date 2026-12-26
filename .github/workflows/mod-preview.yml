@@ -93,6 +93,20 @@ jobs:
           if ($env:RELEASE_TAG) { $tagArguments = @('--release-tag', $env:RELEASE_TAG) }
           python tools/package_preview.py --platform windows-x64 --app Win/x64/Release/Mineways.exe --output "$env:ARCHIVE" --source-revision "$(git rev-parse HEAD)" --distribution "$env:DISTRIBUTION" @tagArguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Identify the macOS toolchain
+        if: runner.os == 'macOS' && inputs.release_tag == ''
+        run: |
+          echo "WX_PREFIX=$RUNNER_TEMP/mineways-wx" >> "$GITHUB_ENV"
+          set -eo pipefail
+          xcode=$(xcodebuild -version | tail -1)
+          sdk=$(xcrun --show-sdk-build-version)
+          echo "WX_TOOLCHAIN=$xcode-$sdk" >> "$GITHUB_ENV"
+      - name: Cache static universal wxWidgets for candidate builds
+        if: runner.os == 'macOS' && inputs.release_tag == ''
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.WX_PREFIX }}
+          key: wx-${{ runner.arch }}-${{ env.WX_TOOLCHAIN }}-${{ hashFiles('tools/build_preview_macos.sh') }}
       - name: Build and bundle macOS Release
         if: runner.os == 'macOS'
         run: |
