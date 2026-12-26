@@ -682,6 +682,10 @@ def obj_geometry(path):
             if line.startswith(('v ', 'vt ', 'vn ', 'f ', 'usemtl '))]
 
 
+# Renderer fixtures repeatedly export the same terrain with a few different tiles.
+_mosaic_rows = {}
+
+
 def read_textured_faces(path):
     materials, current = {}, None
     for line in path.with_suffix('.mtl').read_text().splitlines():
@@ -689,7 +693,7 @@ def read_textured_faces(path):
             current = line[7:]
         elif line.startswith('map_Kd '):
             texture = path.parent / line[7:].replace('\\', '/')
-            materials[current] = FIXTURE.mod.decode_png(texture.read_bytes())
+            materials[current] = FIXTURE.mod.decode_png(texture.read_bytes(), row_cache=_mosaic_rows)
     points, uv, faces = [], [], []
     for line in path.read_text().splitlines():
         fields = line.split()
