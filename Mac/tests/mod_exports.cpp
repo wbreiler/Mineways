@@ -104,7 +104,7 @@ static void exportWorld(WorldGuide& world, const std::filesystem::path& path, in
     assert(std::filesystem::is_regular_file(path));
 }
 
-static void checkCubeUVs(const std::string& text)
+static void checkCubeUVs(const std::string& text, bool relative = false)
 {
     std::vector<std::array<double, 3>> vertices;
     std::vector<std::array<double, 2>> uvs;
@@ -129,6 +129,13 @@ static void checkCubeUVs(const std::string& text)
             while (fields >> token) {
                 int vertex, uv, normal;
                 assert(sscanf(token.c_str(), "%d/%d/%d", &vertex, &uv, &normal) == 3);
+                if (relative) {
+                    assert(vertex < 0 && uv < 0 && normal < 0);
+                    vertex += (int)vertices.size() + 1;
+                    uv += (int)uvs.size() + 1;
+                }
+                assert(vertex > 0 && vertex <= (int)vertices.size());
+                assert(uv > 0 && uv <= (int)uvs.size());
                 indices.push_back({vertex - 1, uv - 1});
                 if (vertices[vertex - 1][0] > 1.0) cube = false;
             }
@@ -308,6 +315,8 @@ int main(int argc, char** argv)
     const std::string individual = readText(root / "individual.obj");
     assert(countLines(individual, "f ") == 19);
     checkCubeUVs(individual);
+    exportWorld(world, root / "relative.obj", textures | EXPT_OUTPUT_SEPARATE_TEXTURE_TILES | EXPT_OUTPUT_OBJ_REL_COORDINATES);
+    checkCubeUVs(readText(root / "relative.obj"), true);
     const std::string materials = readText(root / "individual.mtl");
     std::set<std::string> maps;
     std::istringstream materialStream(materials);
