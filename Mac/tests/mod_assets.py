@@ -427,6 +427,11 @@ class ImportTests(unittest.TestCase):
         _, report = self.compile(sources=[self.source, jar])
         self.assertGreater(report['blocks'], 0)
 
+    def test_archive_path_normalization(self):
+        self.assertEqual(mod.safe_path('./assets//sample/./models/a..b.json'), 'assets/sample/models/a..b.json')
+        with self.assertRaisesRegex(mod.ImportError, 'unsafe'):
+            mod.safe_path('assets/sample/../other/models/a.json')
+
     def test_rejects_unsafe_archives(self):
         for index, name in enumerate(('../escape.json', '/absolute.png', 'assets\\bad.png', 'C:/evil.png', 'assets/bad\0.png')):
             jar = self.root / f'bad{index}.zip'

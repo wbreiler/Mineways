@@ -11,7 +11,8 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
+import posixpath
 import re
 import shutil
 import stat
@@ -144,10 +145,10 @@ def asset_path(identifier, kind, suffix='.json'):
 def safe_path(name):
     if '\\' in name or '\x00' in name or ':' in name:
         raise ImportError('unsafe archive path: ' + repr(name))
-    path = PurePosixPath(name)
-    if path.is_absolute() or '..' in path.parts:
+    # Reject traversal before normalizing redundant separators and dot components.
+    if name.startswith('/') or '..' in name.split('/'):
         raise ImportError('unsafe archive path: ' + repr(name))
-    return path.as_posix()
+    return posixpath.normpath(name)
 
 
 class Assets:
@@ -226,13 +227,15 @@ class Assets:
         if not any('/blockstates/' in key or '/dimension/' in key for key in self.files):
             raise ImportError('no blockstate assets or dimension definitions found')
 
+    _wanted = re.compile(
+        r'assets/[^/]+/(?:blockstates|models|storage_texture_definitions)/.+\.json'
+        r'|assets/[^/]+/models/.+\.(?:obj(?:\.(?:ie|mek))?|mtl)'
+        r'|assets/[^/]+/textures/.+\.png(?:\.mcmeta)?'
+        r'|data/[^/]+/(?:dimension|dimension_type)/.+\.json')
+
     @staticmethod
     def wanted(name):
-        return bool(name == 'assets/minecraft/atlases/blocks.json'
-                    or re.fullmatch(r'assets/[^/]+/(?:blockstates|models|storage_texture_definitions)/.+\.json', name)
-                    or re.fullmatch(r'assets/[^/]+/models/.+\.(?:obj(?:\.(?:ie|mek))?|mtl)', name)
-                    or re.fullmatch(r'assets/[^/]+/textures/.+\.png(?:\.mcmeta)?', name)
-                    or re.fullmatch(r'data/[^/]+/(?:dimension|dimension_type)/.+\.json', name))
+        return name == 'assets/minecraft/atlases/blocks.json' or Assets._wanted.fullmatch(name) is not None
 
     def close(self):
         for archive in self.archives.values():
