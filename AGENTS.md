@@ -633,6 +633,24 @@ publishes the tested ZIPs after Windows and both native Mac checks pass.
   local tag forward to it. Do not push or force-update a remote tag unless the
   user explicitly requests that remote operation.
 
+### Checking CI on multiple pull requests
+
+For a status snapshot, query the open PRs together. Use the requested repository
+for `-R`. This example checks the fork.
+
+```bash
+gh pr list -R wbreiler/Mineways --json number,statusCheckRollup --jq '
+  .[] | .number as $pr |
+  if (.statusCheckRollup | length) == 0 then [$pr, "No checks reported"]
+  else .statusCheckRollup[] | [$pr, .workflowName, (.name // .context), (.status // .state), .conclusion, (.detailsUrl // .targetUrl)]
+  end | @tsv'
+```
+
+The default list covers up to 30 open PRs. Increase `--limit` if necessary.
+A missing check does not establish success. Use `gh run view` for specific
+attempts, job steps or logs. If the task requires a final result, monitor
+the outstanding checks through completion.
+
 ### Remotes and PR workflow
 
 `origin` = `wbreiler/Mineways` (this fork, pushed to directly). `upstream`
