@@ -104,6 +104,13 @@ class PNGFormats(unittest.TestCase):
                             png = image(width, height, depth, color, pixels, interlace, palette, transparency)
                             self.assertEqual(mod.decode_png(png), (width, height, bytes(expected)))
 
+    def test_unfiltered_rgba_rows_and_invalid_late_filter(self):
+        pixels = bytes(range(60))
+        self.assertEqual(mod.decode_png(mod.encode_png(3, 5, pixels)), (3, 5, pixels))
+        raw = b'\0' + pixels[:12] + b'\5' + pixels[12:24]
+        with self.assertRaisesRegex(mod.ImportError, 'row filter'):
+            mod.decode_png(image(3, 2, 8, 6, [(0, 0, 0, 0)] * 6, raw_override=raw))
+
     def test_16_bit_transparency_matches_before_precision_reduction(self):
         for color, pixels, key, expected in [
             (0, [(0x1234,), (0x1235,)], (0x1234,), bytes((18, 18, 18, 0, 18, 18, 18, 255))),

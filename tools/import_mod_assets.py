@@ -360,6 +360,11 @@ def decode_png(data, on_trailing=None):
         raise ImportError('invalid PNG compression') from error
     if len(raw) != expected or not decoder.eof or decoder.unused_data:
         raise ImportError('PNG decompressed size mismatch')
+    # Our compiled textures are RGBA8 with unfiltered rows. Strip only the filter bytes.
+    if not interlace and color == 6 and depth == 8 and not any(raw[::stride + 1]):
+        pixels = bytearray(raw)
+        del pixels[::stride + 1]
+        return width, height, bytes(pixels)
     transparent_rgb = struct.unpack('>3H', transparency) if color == 2 and len(transparency) == 6 else None
     transparent_gray = struct.unpack('>H', transparency)[0] if color == 0 and len(transparency) == 2 else None
     output, cursor = bytearray(width * height * 4), 0
