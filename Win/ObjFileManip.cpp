@@ -30,6 +30,7 @@ THE POSSIBILITY OF SUCH DAMAGE.
 //
 
 #include "stdafx.h"
+#include <charconv>
 #include <limits>
 #include "tiles.h"
 #include "ModSupport.h"
@@ -31773,11 +31774,6 @@ static int writeOBJBox(WorldGuide* pWorldGuide, IBox* worldBox, IBox* tightenedW
     // number of "vt" lines actually output, for relative indices; differs from uvIndexCount when exporting tiles
     int uvOutputCount = gModel.uvIndexCount;
 
-#define OUTPUT_NORMALS
-#ifdef OUTPUT_NORMALS
-    int outputFaceDirection;
-#endif
-
     int exportMaterials = gModel.options->exportFlags & EXPT_OUTPUT_MATERIALS;
     // hoisted declarations so goto Exit doesn't bypass initializations
     bool subtypeMaterial;
@@ -31786,6 +31782,24 @@ static int writeOBJBox(WorldGuide* pWorldGuide, IBox* worldBox, IBox* tightenedW
     int mkGroupsObjs;
     int prevDataVal;
     int prevSwatchLoc;
+    int uvBase;
+    const int vertexBase = absoluteIndices ? 1 : -gModel.vertexCount;
+    const int normalBase = absoluteIndices ? 1 : -gModel.normalListCount;
+
+    // A quad has four groups of up to three signed indices,
+    // plus separators, the record type, and the newline.
+    constexpr size_t maxIndexBytes = std::numeric_limits<int>::digits10 + 2;
+    constexpr size_t maxFaceBytes = 4 * 3 * (1 + maxIndexBytes) + 2;
+    char faceBuffer[256 * maxFaceBytes];
+    char* faceEnd = faceBuffer;
+    char* const faceLimit = faceBuffer + sizeof(faceBuffer);
+    const auto flushFaces = [&]() {
+        if (faceEnd == faceBuffer)
+            return false;
+        const size_t size = (size_t)(faceEnd - faceBuffer);
+        faceEnd = faceBuffer;
+        return PortaWrite(gModelFile, faceBuffer, size) != 0;
+    };
 
     concatFileName3(objFileNameWithSuffix, gOutputFilePath, gOutputFileRoot, L".obj");
 
@@ -31829,14 +31843,12 @@ static int writeOBJBox(WorldGuide* pWorldGuide, IBox* worldBox, IBox* tightenedW
         WERROR_MODEL(PortaWrite(gModelFile, outputString, strlen(outputString)));
     }
 
-#ifdef OUTPUT_NORMALS
     // write out normals, texture coordinates, vertices, and then faces grouped by material
     for (i = 0; i < gModel.normalListCount; i++)
     {
         sprintf_s(outputString, 256, "vn %g %g %g\n", gModel.normals[i][0], gModel.normals[i][1], gModel.normals[i][2]);
         WERROR_MODEL(PortaWrite(gModelFile, outputString, strlen(outputString)));
     }
-#endif
 
     if (gModel.exportTexture)
     {
@@ -31904,6 +31916,7 @@ static int writeOBJBox(WorldGuide* pWorldGuide, IBox* worldBox, IBox* tightenedW
     // how often to update progress? # of faces per 5%
     noteProgress = 1 + (int)((float)gModel.faceCount / (0.5f * gProgress.absolute.output / 0.05f));
 
+    uvBase = absoluteIndices ? 0 : -uvOutputCount - 1;
     prettifyNumber(gModel.faceCount, numString2);
     for (i = 0; i < gModel.faceCount; i++)
     {
@@ -31930,6 +31943,7 @@ static int writeOBJBox(WorldGuide* pWorldGuide, IBox* worldBox, IBox* tightenedW
                 // did we reach a new material?
                 if (newMaterialPossible)
                 {
+                    WERROR_MODEL(flushFaces());
                     // New material definitely found, so make a new one to be output.
                     prevType = gModel.faceList[i]->materialType;
                     prevDataVal = gModel.faceList[i]->materialDataVal;
@@ -32090,6 +32104,7 @@ static int writeOBJBox(WorldGuide* pWorldGuide, IBox* worldBox, IBox* tightenedW
         // Doesn't matter for functionality, just looks a bit odd.
         if ((gModel.options->exportFlags & EXPT_OUTPUT_EACH_BLOCK_A_GROUP) && (pFace->faceIndex <= 0))
         {
+            WERROR_MODEL(flushFaces());
             // put a comment as to what the name of the block is
             // use subtype name or add a dataval suffix.
             // If possible, turn these data values into the actual sub-material type names.
@@ -32120,22 +32135,7 @@ static int writeOBJBox(WorldGuide* pWorldGuide, IBox* worldBox, IBox* tightenedW
             WERROR_MODEL(PortaWrite(gModelFile, outputString, strlen(outputString)));
         }
 
-#ifdef OUTPUT_NORMALS
-        assert(pFace->normalIndex >= 0);
-        if (absoluteIndices)
-        {
-            outputFaceDirection = pFace->normalIndex + 1;
-        }
-        else
-        {
-            outputFaceDirection = pFace->normalIndex - gModel.normalListCount;
-        }
-#endif
-
-        // First, are there texture coordinates?
-        if (gModel.exportTexture)
-        {
-#ifdef OUTPUT_NORMALS
+        if (gModel.exportTexture) {
             // if output per tile, then we use the UV values to find the index to the new index in the grid
             if (gModel.exportTiles) {
                 // decode swatch coordinates into a canonical index
@@ -32164,205 +32164,31 @@ static int writeOBJBox(WorldGuide* pWorldGuide, IBox* worldBox, IBox* tightenedW
                     vt[j] = pFace->uvIndex[j] + 1;
                 }
             }
-
-            // with normals - not really needed by most renderers, but good to include;
-            // GLC, for example, does smoothing if normals are not present.
-            // Check if last two vertices match - if so, output a triangle instead 
-            if (pFace->vertexIndex[2] == pFace->vertexIndex[3])
-            {
-                // triangle
-                if (absoluteIndices)
-                {
-                    sprintf_s(outputString, 256, "f %d/%d/%d %d/%d/%d %d/%d/%d\n",
-                        pFace->vertexIndex[0] + 1, vt[0], outputFaceDirection,
-                        pFace->vertexIndex[1] + 1, vt[1], outputFaceDirection,
-                        pFace->vertexIndex[2] + 1, vt[2], outputFaceDirection
-                    );
-                }
-                else
-                {
-                    sprintf_s(outputString, 256, "f %d/%d/%d %d/%d/%d %d/%d/%d\n",
-                        pFace->vertexIndex[0] - gModel.vertexCount, vt[0] - uvOutputCount - 1, outputFaceDirection,
-                        pFace->vertexIndex[1] - gModel.vertexCount, vt[1] - uvOutputCount - 1, outputFaceDirection,
-                        pFace->vertexIndex[2] - gModel.vertexCount, vt[2] - uvOutputCount - 1, outputFaceDirection
-                    );
-                }
-            }
-            else
-            {
-                // Output a quad
-                // if normal sums negative, rotate order by one so that dumb tessellators
-                // match up the faces better, which should make matching face removal work better. I hope.
-                int offset = 0;
-                assert(pFace->normalIndex >= 0);
-                int idx = pFace->normalIndex;
-                if (gModel.normals[idx][X] + gModel.normals[idx][Y] + gModel.normals[idx][Z] < 0.0f)
-                    offset = 1;
-
-                if (absoluteIndices)
-                {
-                    sprintf_s(outputString, 256, "f %d/%d/%d %d/%d/%d %d/%d/%d %d/%d/%d\n",
-                        pFace->vertexIndex[offset] + 1, vt[offset], outputFaceDirection,
-                        pFace->vertexIndex[offset + 1] + 1, vt[offset + 1], outputFaceDirection,
-                        pFace->vertexIndex[offset + 2] + 1, vt[offset + 2], outputFaceDirection,
-                        pFace->vertexIndex[(offset + 3) % 4] + 1, vt[(offset + 3) % 4], outputFaceDirection
-                    );
-                }
-                else
-                {
-                    sprintf_s(outputString, 256, "f %d/%d/%d %d/%d/%d %d/%d/%d %d/%d/%d\n",
-                        pFace->vertexIndex[offset] - gModel.vertexCount, vt[offset] - uvOutputCount - 1, outputFaceDirection,
-                        pFace->vertexIndex[offset + 1] - gModel.vertexCount, vt[offset + 1] - uvOutputCount - 1, outputFaceDirection,
-                        pFace->vertexIndex[offset + 2] - gModel.vertexCount, vt[offset + 2] - uvOutputCount - 1, outputFaceDirection,
-                        pFace->vertexIndex[(offset + 3) % 4] - gModel.vertexCount, vt[(offset + 3) % 4] - uvOutputCount - 1, outputFaceDirection
-                    );
-                }
-            }
-#else
-            // check if last two vertices match - if so, output a triangle instead 
-            if (pFace->vertexIndex[2] == pFace->vertexIndex[3])
-            {
-                // triangle
-                if (absoluteIndices)
-                {
-                    sprintf_s(outputString, 256, "f %d/%d %d/%d %d/%d\n",
-                        pFace->vertexIndex[0] + 1, vt[0],
-                        pFace->vertexIndex[1] + 1, vt[1],
-                        pFace->vertexIndex[2] + 1, vt[2]
-                    );
-                }
-                else
-                {
-                    sprintf_s(outputString, 256, "f %d/%d %d/%d %d/%d\n",
-                        pFace->vertexIndex[0] - gModel.vertexCount, vt[0] - uvOutputCount - 1,
-                        pFace->vertexIndex[1] - gModel.vertexCount, vt[1] - uvOutputCount - 1,
-                        pFace->vertexIndex[2] - gModel.vertexCount, vt[2] - uvOutputCount - 1
-                    );
-                }
-            }
-            else
-            {
-                if (absoluteIndices)
-                {
-                    sprintf_s(outputString, 256, "f %d/%d %d/%d %d/%d %d/%d\n",
-                        pFace->vertexIndex[0] + 1, vt[0],
-                        pFace->vertexIndex[1] + 1, vt[1],
-                        pFace->vertexIndex[2] + 1, vt[2],
-                        pFace->vertexIndex[3] + 1, vt[3]
-                    );
-                }
-                else
-                {
-                    sprintf_s(outputString, 256, "f %d/%d %d/%d %d/%d %d/%d\n",
-                        pFace->vertexIndex[0] - gModel.vertexCount, vt[0] - uvOutputCount - 1,
-                        pFace->vertexIndex[1] - gModel.vertexCount, vt[1] - uvOutputCount - 1,
-                        pFace->vertexIndex[2] - gModel.vertexCount, vt[2] - uvOutputCount - 1,
-                        pFace->vertexIndex[3] - gModel.vertexCount, vt[3] - uvOutputCount - 1
-                    );
-                }
-            }
-#endif
         }
-        else
-        {
-#ifdef OUTPUT_NORMALS
-            // check if last two vertices match - if so, output a triangle instead 
-            if (pFace->vertexIndex[2] == pFace->vertexIndex[3])
-            {
-                // triangle
-                if (absoluteIndices)
-                {
-                    sprintf_s(outputString, 256, "f %d//%d %d//%d %d//%d\n",
-                        pFace->vertexIndex[0] + 1, outputFaceDirection,
-                        pFace->vertexIndex[1] + 1, outputFaceDirection,
-                        pFace->vertexIndex[2] + 1, outputFaceDirection
-                    );
-                }
-                else
-                {
-                    sprintf_s(outputString, 256, "f %d//%d %d//%d %d//%d\n",
-                        pFace->vertexIndex[0] - gModel.vertexCount, outputFaceDirection,
-                        pFace->vertexIndex[1] - gModel.vertexCount, outputFaceDirection,
-                        pFace->vertexIndex[2] - gModel.vertexCount, outputFaceDirection
-                    );
-                }
-            }
-            else
-            {
-                // Output a quad
-                // if normal sums negative, rotate order by one so that dumb tessellators
-                // match up the faces better, which should make matching face removal work better. I hope.
-                int offset = 0;
-                assert(pFace->normalIndex >= 0);
-                int idx = pFace->normalIndex;
-                if (gModel.normals[idx][X] + gModel.normals[idx][Y] + gModel.normals[idx][Z] < 0.0f)
-                    offset = 1;
-                if (absoluteIndices)
-                {
-                    sprintf_s(outputString, 256, "f %d//%d %d//%d %d//%d %d//%d\n",
-                        pFace->vertexIndex[offset] + 1, outputFaceDirection,
-                        pFace->vertexIndex[offset + 1] + 1, outputFaceDirection,
-                        pFace->vertexIndex[offset + 2] + 1, outputFaceDirection,
-                        pFace->vertexIndex[(offset + 3) % 4] + 1, outputFaceDirection
-                    );
-                }
-                else
-                {
-                    sprintf_s(outputString, 256, "f %d//%d %d//%d %d//%d %d//%d\n",
-                        pFace->vertexIndex[offset] - gModel.vertexCount, outputFaceDirection,
-                        pFace->vertexIndex[offset + 1] - gModel.vertexCount, outputFaceDirection,
-                        pFace->vertexIndex[offset + 2] - gModel.vertexCount, outputFaceDirection,
-                        pFace->vertexIndex[(offset + 3) % 4] - gModel.vertexCount, outputFaceDirection
-                    );
-                }
-            }
-#else
-            // check if last two vertices match - if so, output a triangle instead 
-            if (pFace->vertexIndex[2] == pFace->vertexIndex[3])
-            {
-                // triangle
-                if (absoluteIndices)
-                {
-                    sprintf_s(outputString, 256, "f %d %d %d\n",
-                        pFace->vertexIndex[0] + 1,
-                        pFace->vertexIndex[1] + 1,
-                        pFace->vertexIndex[2] + 1
-                    );
-                }
-                else
-                {
-                    sprintf_s(outputString, 256, "f %d %d %d\n",
-                        pFace->vertexIndex[0] - gModel.vertexCount,
-                        pFace->vertexIndex[1] - gModel.vertexCount,
-                        pFace->vertexIndex[2] - gModel.vertexCount
-                    );
-                }
-            }
-            else
-            {
-                if (absoluteIndices)
-                {
-                    sprintf_s(outputString, 256, "f %d %d %d %d\n",
-                        pFace->vertexIndex[0] + 1,
-                        pFace->vertexIndex[1] + 1,
-                        pFace->vertexIndex[2] + 1,
-                        pFace->vertexIndex[3] + 1
-                    );
-                }
-                else
-                {
-                    sprintf_s(outputString, 256, "f %d %d %d %d\n",
-                        pFace->vertexIndex[0] - gModel.vertexCount,
-                        pFace->vertexIndex[1] - gModel.vertexCount,
-                        pFace->vertexIndex[2] - gModel.vertexCount,
-                        pFace->vertexIndex[3] - gModel.vertexCount
-                    );
-                }
-            }
-#endif
+
+        if (faceLimit - faceEnd < (ptrdiff_t)maxFaceBytes) {
+            WERROR_MODEL(flushFaces());
         }
-        WERROR_MODEL(PortaWrite(gModelFile, outputString, strlen(outputString)));
+        assert(pFace->normalIndex >= 0);
+        const int normalIndex = pFace->normalIndex + normalBase;
+        const int vertexCount = pFace->vertexIndex[2] == pFace->vertexIndex[3] ? 3 : 4;
+        const auto& normal = gModel.normals[pFace->normalIndex];
+        // Rotate quads on negative-facing normals to preserve their tessellation.
+        const int offset = vertexCount == 4 && normal[X] + normal[Y] + normal[Z] < 0.0f ? 1 : 0;
+        *faceEnd++ = 'f';
+        for (int vertex = 0; vertex < vertexCount; ++vertex) {
+            const int corner = (offset + vertex) % 4;
+            *faceEnd++ = ' ';
+            faceEnd = std::to_chars(faceEnd, faceLimit, pFace->vertexIndex[corner] + vertexBase).ptr;
+            *faceEnd++ = '/';
+            if (gModel.exportTexture)
+                faceEnd = std::to_chars(faceEnd, faceLimit, vt[corner] + uvBase).ptr;
+            *faceEnd++ = '/';
+            faceEnd = std::to_chars(faceEnd, faceLimit, normalIndex).ptr;
+        }
+        *faceEnd++ = '\n';
     }
+    WERROR_MODEL(flushFaces());
 
 Exit:
     PortaClose(gModelFile);
