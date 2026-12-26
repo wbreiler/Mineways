@@ -162,17 +162,28 @@ clean:
 
 -include $(ALL_DEPS)
 
+# mod_limits.cpp includes both export suites. Share only the instrumented
+# objects so each suite keeps its existing sanitizer coverage and fixtures.
+MOD_EXPORT_OBJS := mod_limits.san.o ModSupport.san.o nbt.san.o MinewaysMap.san.o
+MOD_EXPORT_REST := $(filter-out ObjFileManip.o $(MOD_EXPORT_OBJS:.san.o=.o),$(CORE_OBJS))
+
+mod_limits.san.o: tests/mod_limits.cpp $(VERSION_HEADER) FORCE
+	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) -c $< -o $@
+
+%.san.o: $(SRC_DIR)/%.cpp $(VERSION_HEADER) FORCE
+	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) -c $< -o $@
+
 # Data-only importer and native registry checks. Each execution uses fresh fixtures.
 .PHONY: test-mods
-test-mods: $(ALL_OBJS)
+test-mods: $(ALL_OBJS) $(MOD_EXPORT_OBJS)
 	python3 -m unittest discover -s tests -p 'mod_*.py'
-	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) tests/mod_support.cpp $(SRC_DIR)/ModSupport.cpp $(SRC_DIR)/blockInfo.cpp $(SRC_DIR)/biomes.cpp $(SRC_DIR)/lodepng.cpp -lz -o /tmp/mineways-mod-support
+	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) tests/mod_support.cpp ModSupport.san.o $(SRC_DIR)/blockInfo.cpp $(SRC_DIR)/biomes.cpp $(SRC_DIR)/lodepng.cpp -lz -o /tmp/mineways-mod-support
 	/tmp/mineways-mod-support "$$(mktemp -d /tmp/mineways-mod-support.XXXXXX)"
 
-	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) tests/mod_exports.cpp $(SRC_DIR)/ModSupport.cpp $(SRC_DIR)/nbt.cpp $(SRC_DIR)/MinewaysMap.cpp $(filter-out ObjFileManip.o ModSupport.o nbt.o MinewaysMap.o,$(CORE_OBJS)) MacCullingSchemes.o $(LDFLAGS) $(LIBS) -o /tmp/mineways-mod-exports
+	$(CXX) $(CXXFLAGS) $(SANITIZER_FLAGS) $(MOD_EXPORT_OBJS) $(MOD_EXPORT_REST) MacCullingSchemes.o $(LDFLAGS) $(LIBS) -o /tmp/mineways-mod-exports
 	@mod_test_dir=$$(mktemp -d /tmp/mineways-mod-exports.XXXXXX); \
 	  python3 tests/mod_assets.py --fixture "$$mod_test_dir/fixture" && \
-	  /tmp/mineways-mod-exports "$$mod_test_dir/fixture/pack/manifest.mwpack" "$$mod_test_dir/output"
+	  /tmp/mineways-mod-exports --regular "$$mod_test_dir/fixture/pack/manifest.mwpack" "$$mod_test_dir/output"
 
 # Optional local integration test; the pack assets remain outside the repository.
 .PHONY: test-real-mods
@@ -184,8 +195,8 @@ test-real-mods: $(VERSION_HEADER)
 
 # All uint16 block IDs and the selected imported texture budget. Assets are synthetic.
 .PHONY: test-mod-limits
-test-mod-limits: $(VERSION_HEADER)
+test-mod-limits: $(MOD_EXPORT_OBJS)
 	@mod_limit_dir=$$(mktemp -d /tmp/mineways-mod-limits.XXXXXX); \
 	  python3 tests/mod_assets.py --limits-fixture "$$mod_limit_dir/fixture" && \
-	  $(CXX) $(GUI_CXXFLAGS) $(SANITIZER_FLAGS) tests/mod_limits.cpp $(filter-out $(SRC_DIR)/ObjFileManip.cpp,$(CORE_SRCS)) MacCullingSchemes.cpp $(LDFLAGS) $(LIBS) -o "$$mod_limit_dir/test" && \
+	  $(CXX) $(GUI_CXXFLAGS) $(SANITIZER_FLAGS) $(MOD_EXPORT_OBJS) $(patsubst %.o,$(SRC_DIR)/%.cpp,$(MOD_EXPORT_REST)) MacCullingSchemes.cpp $(LDFLAGS) $(LIBS) -o "$$mod_limit_dir/test" && \
 	  "$$mod_limit_dir/test" "$$mod_limit_dir/fixture/pack/manifest.mwpack" "$$mod_limit_dir/output"
